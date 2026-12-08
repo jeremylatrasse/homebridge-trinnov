@@ -8,7 +8,6 @@ import {
   PlatformConfig,
   Service,
   Characteristic,
-  Categories,
 } from 'homebridge';
 
 import {
@@ -271,10 +270,14 @@ export class TrinnovAltitudePlatform implements DynamicPlatformPlugin {
       // Publish ONLY the single unified Receiver accessory
       const receiverIdentifier = `trinnov:receiver:${deviceConfig.host}:${port}`;
       const receiverUuid = this.api.hap.uuid.generate(receiverIdentifier);
+      const receiverCategory =
+        this.api.hap.Categories?.AUDIO_RECEIVER ??
+        this.api.hap.Categories?.TELEVISION ??
+        34;
       const receiverAccessory = new this.api.platformAccessory(
         deviceName,
         receiverUuid,
-        Categories.AUDIO_RECEIVER || Categories.TELEVISION,
+        receiverCategory,
       );
 
       new TrinnovReceiverAccessory(this, receiverAccessory, client, {

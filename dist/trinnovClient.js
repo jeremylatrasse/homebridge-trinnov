@@ -34,6 +34,8 @@ var __importStar = (this && this.__importStar) || (function () {
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.TrinnovClient = void 0;
+exports.computeIpv4BroadcastAddress = computeIpv4BroadcastAddress;
+exports.resolveWolTargets = resolveWolTargets;
 exports.resolvePingPath = resolvePingPath;
 exports.validateTrinnovHost = validateTrinnovHost;
 const node_child_process_1 = require("node:child_process");
@@ -41,7 +43,127 @@ const dgram = __importStar(require("node:dgram"));
 const node_events_1 = require("node:events");
 const node_fs_1 = require("node:fs");
 const net = __importStar(require("node:net"));
+const node_os_1 = require("node:os");
 const node_path_1 = require("node:path");
+function parseIpv4Octets(address) {
+    const trimmed = address.trim();
+    if (!/^[0-9.]+$/.test(trimmed)) {
+        return null;
+    }
+    const parts = trimmed.split('.');
+    if (parts.length !== 4) {
+        return null;
+    }
+    const nums = [];
+    for (const part of parts) {
+        if (part === '' || (part.length > 1 && part.startsWith('0'))) {
+            return null;
+        }
+        const n = Number(part);
+        if (!Number.isInteger(n) || n < 0 || n > 255) {
+            return null;
+        }
+        nums.push(n);
+    }
+    return [nums[0], nums[1], nums[2], nums[3]];
+}
+/**
+ * Computes the directed IPv4 subnet broadcast address from an interface IP and netmask
+ * (e.g. `172.16.1.24` + `255.255.255.0` -> `172.16.1.255`).
+ */
+function computeIpv4BroadcastAddress(ip, netmask) {
+    const ipOctets = parseIpv4Octets(ip);
+    const maskOctets = parseIpv4Octets(netmask);
+    if (!ipOctets || !maskOctets) {
+        return null;
+    }
+    return ipOctets
+        .map((octet, idx) => (octet | (~maskOctets[idx] & 0xff)) & 0xff)
+        .join('.');
+}
+function isSameIpv4Subnet(ipA, ipB, netmask) {
+    const a = parseIpv4Octets(ipA);
+    const b = parseIpv4Octets(ipB);
+    const mask = parseIpv4Octets(netmask);
+    if (!a || !b || !mask) {
+        return false;
+    }
+    return a.every((octet, idx) => (octet & mask[idx]) === (b[idx] & mask[idx]));
+}
+/**
+ * Builds an ordered, deduplicated list of Wake-on-LAN broadcast targets across all active
+ * non-internal IPv4 interfaces.
+ *
+ * Sending only to `255.255.255.255` from an unbound `0.0.0.0` socket frequently fails on
+ * macOS (including Sequoia/Tahoe LaunchDaemons) and multi-homed hosts because the kernel
+ * routes limited broadcasts only out the primary default-route interface or blocks them.
+ * Binding to each active IPv4 interface and targeting its directed subnet broadcast
+ * (e.g. `172.16.1.255`) ensures the L2 Ethernet broadcast reaches the Trinnov's LAN segment.
+ */
+function resolveWolTargets(targetHost, interfaces) {
+    const ifaces = interfaces ?? (0, node_os_1.networkInterfaces)();
+    const targetOctets = targetHost ? parseIpv4Octets(targetHost) : null;
+    const sameSubnetTargets = [];
+    const otherInterfaceTargets = [];
+    const limitedBoundTargets = [];
+    let hasSameSubnetInterface = false;
+    for (const [ifaceName, entries] of Object.entries(ifaces)) {
+        for (const info of entries || []) {
+            const family = info.family;
+            if ((family !== 'IPv4' && family !== 4) || info.internal) {
+                continue;
+            }
+            const broadcast = computeIpv4BroadcastAddress(info.address, info.netmask);
+            if (!broadcast) {
+                continue;
+            }
+            const isLinkLocal = info.address.startsWith('169.254.');
+            const sameSubnet = Boolean(targetHost && targetOctets && isSameIpv4Subnet(info.address, targetHost, info.netmask));
+            const directedTarget = {
+                broadcastAddress: broadcast,
+                localAddress: info.address,
+                interfaceName: ifaceName,
+            };
+            if (sameSubnet) {
+                hasSameSubnetInterface = true;
+                sameSubnetTargets.push(directedTarget);
+                limitedBoundTargets.push({
+                    broadcastAddress: '255.255.255.255',
+                    localAddress: info.address,
+                    interfaceName: ifaceName,
+                });
+            }
+            else if (!isLinkLocal) {
+                otherInterfaceTargets.push(directedTarget);
+            }
+        }
+    }
+    const ordered = [
+        ...sameSubnetTargets,
+        ...otherInterfaceTargets,
+        ...limitedBoundTargets,
+    ];
+    // If targetHost is an IPv4 address on a subnet not directly attached to a local NIC,
+    // also try its /24 directed broadcast via default routing.
+    if (targetOctets && !hasSameSubnetInterface) {
+        ordered.push({
+            broadcastAddress: `${targetOctets[0]}.${targetOctets[1]}.${targetOctets[2]}.255`,
+        });
+    }
+    // Always retain an unbound limited-broadcast fallback
+    ordered.push({ broadcastAddress: '255.255.255.255' });
+    const seen = new Set();
+    const deduped = [];
+    for (const target of ordered) {
+        const key = `${target.localAddress ?? '*'}->${target.broadcastAddress}`;
+        if (seen.has(key)) {
+            continue;
+        }
+        seen.add(key);
+        deduped.push(target);
+    }
+    return deduped;
+}
 const STANDARD_PING_SEARCH_DIRS = [
     '/sbin',
     '/bin',
@@ -228,7 +350,7 @@ class TrinnovClient extends node_events_1.EventEmitter {
         }
     }
     isConnected() {
-        return this.socket !== null && !this.socket.destroyed && this.state.power;
+        return this.socket !== null && !this.socket.destroyed && !this.isConnecting && this.state.power;
     }
     /**
      * Performs an ICMP ping against the Trinnov host.
@@ -247,7 +369,7 @@ class TrinnovClient extends node_events_1.EventEmitter {
             let settled = false;
             let cp;
             try {
-                cp = (0, node_child_process_1.spawn)(pingBinary, args);
+                cp = (0, node_child_process_1.spawn)(pingBinary, args, { stdio: 'ignore' });
             }
             catch {
                 resolve(false);
@@ -446,6 +568,11 @@ class TrinnovClient extends node_events_1.EventEmitter {
             this.handleIncomingData(data.toString('utf8'));
         });
         socket.on('timeout', () => {
+            if (this.isConnecting) {
+                this.log.debug(`[${this.config.host}] TCP connect timed out — tearing down stalled socket to retry`);
+                socket.destroy();
+                return;
+            }
             this.log.debug(`[${this.config.host}] Socket timeout - probing if unit is still responding...`);
             this.sendRaw('send_volume');
         });
@@ -526,7 +653,7 @@ class TrinnovClient extends node_events_1.EventEmitter {
                         this.connect();
                     }
                 }
-                else {
+                else if (!this.isConnecting) {
                     // Query status & profiles to keep HomeKit state refreshed
                     this.sendRaw('send_volume');
                     this.sendRaw('get_current_profile');
@@ -665,7 +792,7 @@ class TrinnovClient extends node_events_1.EventEmitter {
     }
     // --- Commands ---
     sendRaw(command) {
-        if (!this.socket || this.socket.destroyed) {
+        if (!this.socket || this.socket.destroyed || this.isConnecting || !this.socket.writable) {
             this.log.debug(`[${this.config.host}] Cannot send '${command}', socket not connected`);
             return;
         }
@@ -685,8 +812,12 @@ class TrinnovClient extends node_events_1.EventEmitter {
         }
         if (this.config.mac) {
             try {
-                await this.sendWakeOnLan(this.config.mac);
-                this.log.info(`[${this.config.host}] Wake-on-LAN magic packet sent to ${this.config.mac}`);
+                const wolResult = await this.sendWakeOnLan(this.config.mac);
+                this.log.info(`[${this.config.host}] Wake-on-LAN magic packet burst sent to ${this.config.mac} ` +
+                    `(${wolResult.packetsSent} packets -> ${wolResult.targets.join(', ')} on ports ${wolResult.ports.join(', ')})`);
+                if (wolResult.errors.length > 0) {
+                    this.log.debug(`[${this.config.host}] Some Wake-on-LAN targets reported errors: ${wolResult.errors.join('; ')}`);
+                }
             }
             catch (err) {
                 const error = err;
@@ -837,53 +968,127 @@ class TrinnovClient extends node_events_1.EventEmitter {
         return Math.round(db * 2) / 2; // round to nearest 0.5 dB
     }
     // --- Wake On Lan Implementation ---
-    sendWakeOnLan(macAddress) {
-        return new Promise((resolve, reject) => {
-            const cleanMac = macAddress.replace(/[^0-9a-fA-F]/g, '');
-            if (cleanMac.length !== 12) {
-                return reject(new Error(`Invalid MAC address: "${macAddress}"`));
-            }
-            const macBuffer = Buffer.from(cleanMac, 'hex');
-            // 6 bytes of 0xFF followed by 16 repetitions of target MAC
-            const magicPacket = Buffer.alloc(6 + 16 * 6);
-            magicPacket.fill(0xff, 0, 6);
-            for (let i = 0; i < 16; i++) {
-                macBuffer.copy(magicPacket, 6 + i * 6);
-            }
+    sendMagicPacketToTarget(magicPacket, target, ports) {
+        return new Promise((resolve) => {
             const socket = dgram.createSocket('udp4');
-            socket.once('error', (err) => {
-                try {
-                    socket.close();
-                }
-                catch {
-                    // ignore
-                }
-                reject(err);
-            });
-            socket.bind(() => {
-                try {
-                    socket.setBroadcast(true);
-                }
-                catch {
-                    // ignore
-                }
-                // Send Wake-on-LAN magic packet to standard WoL broadcast port 9
-                socket.send(magicPacket, 0, magicPacket.length, 9, '255.255.255.255', (err) => {
+            let settled = false;
+            const targetLabel = target.localAddress
+                ? `${target.broadcastAddress} via ${target.interfaceName ? `${target.interfaceName}/` : ''}${target.localAddress}`
+                : target.broadcastAddress;
+            const finish = (sent, errors) => {
+                if (!settled) {
+                    settled = true;
                     try {
                         socket.close();
                     }
                     catch {
                         // ignore
                     }
-                    if (err) {
-                        reject(err);
-                    }
-                    else {
-                        resolve();
-                    }
-                });
+                    resolve({ sent, errors });
+                }
+            };
+            socket.once('error', (err) => {
+                finish(0, [`${targetLabel}: ${err.message}`]);
             });
+            const onBound = () => {
+                try {
+                    socket.setBroadcast(true);
+                }
+                catch (err) {
+                    const msg = err instanceof Error ? err.message : String(err);
+                    finish(0, [`${targetLabel} (setBroadcast): ${msg}`]);
+                    return;
+                }
+                let remaining = ports.length;
+                let sent = 0;
+                const errors = [];
+                if (remaining === 0) {
+                    finish(0, []);
+                    return;
+                }
+                for (const port of ports) {
+                    socket.send(magicPacket, 0, magicPacket.length, port, target.broadcastAddress, (err) => {
+                        if (err) {
+                            errors.push(`${targetLabel}:${port}: ${err.message}`);
+                        }
+                        else {
+                            sent += 1;
+                        }
+                        remaining -= 1;
+                        if (remaining === 0) {
+                            finish(sent, errors);
+                        }
+                    });
+                }
+            };
+            try {
+                if (target.localAddress) {
+                    socket.bind(0, target.localAddress, onBound);
+                }
+                else {
+                    socket.bind(0, onBound);
+                }
+            }
+            catch (err) {
+                const msg = err instanceof Error ? err.message : String(err);
+                finish(0, [`${targetLabel} (bind): ${msg}`]);
+            }
         });
+    }
+    async sendWakeOnLan(macAddress, options = {}) {
+        const cleanMac = macAddress.replace(/[^0-9a-fA-F]/g, '');
+        if (cleanMac.length !== 12) {
+            throw new Error(`Invalid MAC address: "${macAddress}"`);
+        }
+        const macBuffer = Buffer.from(cleanMac, 'hex');
+        // 6 bytes of 0xFF followed by 16 repetitions of target MAC (102 bytes)
+        const magicPacket = Buffer.alloc(6 + 16 * 6);
+        magicPacket.fill(0xff, 0, 6);
+        for (let i = 0; i < 16; i++) {
+            macBuffer.copy(magicPacket, 6 + i * 6);
+        }
+        const ports = options.ports && options.ports.length > 0 ? options.ports : [9, 7];
+        const burstCount = Math.max(1, options.burstCount ?? 3);
+        const burstIntervalMs = Math.max(0, options.burstIntervalMs ?? 150);
+        const targets = options.targets && options.targets.length > 0
+            ? options.targets
+            : resolveWolTargets(this.config.host);
+        let packetsSent = 0;
+        const succeededTargets = new Set();
+        const allErrors = new Set();
+        for (let round = 0; round < burstCount; round++) {
+            if (round > 0 && burstIntervalMs > 0) {
+                await new Promise((resolve) => setTimeout(resolve, burstIntervalMs));
+            }
+            const results = await Promise.all(targets.map(async (target) => {
+                const res = await this.sendMagicPacketToTarget(magicPacket, target, ports);
+                return { target, ...res };
+            }));
+            for (const res of results) {
+                packetsSent += res.sent;
+                if (res.sent > 0) {
+                    const label = res.target.localAddress
+                        ? `${res.target.broadcastAddress} (${res.target.interfaceName ? `${res.target.interfaceName}/` : ''}${res.target.localAddress})`
+                        : res.target.broadcastAddress;
+                    succeededTargets.add(label);
+                }
+                for (const errMsg of res.errors) {
+                    allErrors.add(errMsg);
+                }
+            }
+        }
+        if (packetsSent === 0) {
+            const detail = allErrors.size > 0 ? [...allErrors].join('; ') : 'no broadcast targets available';
+            throw new Error(`All Wake-on-LAN broadcast attempts failed: ${detail}`);
+        }
+        return {
+            mac: macAddress,
+            targets: [...succeededTargets],
+            ports,
+            burstCount,
+            packetsSent,
+            errors: [...allErrors],
+        };
     }
 }
 exports.TrinnovClient = TrinnovClient;

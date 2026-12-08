@@ -1,4 +1,5 @@
 import assert from 'node:assert';
+import * as dgram from 'node:dgram';
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import * as net from 'node:net';
 import { tmpdir } from 'node:os';
@@ -10,7 +11,13 @@ import {
   TRINNOV_DISCOVERY_FILENAME,
 } from './dist/settings.js';
 import { TrinnovAltitudePlatform, normalizePlatformConfig } from './dist/platform.js';
-import { TrinnovClient, resolvePingPath, validateTrinnovHost } from './dist/trinnovClient.js';
+import {
+  TrinnovClient,
+  computeIpv4BroadcastAddress,
+  resolvePingPath,
+  resolveWolTargets,
+  validateTrinnovHost,
+} from './dist/trinnovClient.js';
 import { sanitizeHomeKitName, isExplicitlyNamed } from './dist/platformAccessory.js';
 
 const mockLogger = {
@@ -224,14 +231,95 @@ assert.throws(
   'Constructor must reject 3-octet IP',
 );
 
-// Test 9: WoL Magic Packet generation & burst transmission
-const testClient = new TrinnovClient({ host: '127.0.0.1', mac: '00:1E:06:12:34:56' }, mockLogger);
+// Test 9: WoL subnet broadcast resolution, magic packet payload & burst transmission
+assert.strictEqual(computeIpv4BroadcastAddress('172.16.1.24', '255.255.255.0'), '172.16.1.255');
+assert.strictEqual(computeIpv4BroadcastAddress('172.16.1.24', '255.255.252.0'), '172.16.3.255');
+assert.strictEqual(computeIpv4BroadcastAddress('invalid', '255.255.255.0'), null);
+
+const mockIfaces = {
+  lo0: [{ address: '127.0.0.1', netmask: '255.0.0.0', family: 'IPv4', internal: true }],
+  en0: [{ address: '172.16.1.24', netmask: '255.255.255.0', family: 'IPv4', internal: false }],
+  en1: [{ address: '10.0.0.5', netmask: '255.255.255.0', family: 'IPv4', internal: false }],
+  utun3: [{ address: '169.254.12.34', netmask: '255.255.0.0', family: 'IPv4', internal: false }],
+};
+const wolTargets = resolveWolTargets('172.16.1.66', mockIfaces);
+assert.deepStrictEqual(
+  wolTargets[0],
+  { broadcastAddress: '172.16.1.255', localAddress: '172.16.1.24', interfaceName: 'en0' },
+  'Same-subnet directed broadcast bound to local interface must be prioritized first',
+);
+assert.ok(
+  wolTargets.some((t) => t.broadcastAddress === '10.0.0.255' && t.localAddress === '10.0.0.5'),
+  'Other active non-internal IPv4 interface broadcasts must be included',
+);
+assert.ok(
+  wolTargets.some((t) => t.broadcastAddress === '255.255.255.255' && t.localAddress === '172.16.1.24'),
+  'Limited broadcast bound to matching subnet interface must be included',
+);
+assert.ok(
+  wolTargets.some((t) => t.broadcastAddress === '255.255.255.255' && !t.localAddress),
+  'Unbound limited broadcast fallback must be included',
+);
+assert.ok(
+  !wolTargets.some((t) => t.localAddress === '127.0.0.1' || t.localAddress === '169.254.12.34'),
+  'Loopback and link-local non-matching interfaces must be excluded',
+);
+
+const testClient = new TrinnovClient({ host: '127.0.0.1', mac: 'D8:CB:8A:EA:B2:C5' }, mockLogger);
 assert.strictEqual(typeof testClient.sendWakeOnLan, 'function');
-await testClient.sendWakeOnLan('00:1E:06:12:34:56');
+
+// Verify real 102-byte magic packet burst arrives over UDP
+const receivedWolPackets = [];
+const mockWolReceiver = dgram.createSocket('udp4');
+await new Promise((resolve) => mockWolReceiver.bind(0, '127.0.0.1', resolve));
+const mockWolPort = mockWolReceiver.address().port;
+mockWolReceiver.on('message', (msg) => {
+  receivedWolPackets.push(Buffer.from(msg));
+});
+
+try {
+  const wolResult = await testClient.sendWakeOnLan('D8:CB:8A:EA:B2:C5', {
+    targets: [{ broadcastAddress: '127.0.0.1', localAddress: '127.0.0.1', interfaceName: 'lo0' }],
+    ports: [mockWolPort],
+    burstCount: 3,
+    burstIntervalMs: 10,
+  });
+  await new Promise((resolve) => setTimeout(resolve, 50));
+
+  assert.strictEqual(wolResult.packetsSent, 3, 'Should transmit all 3 burst packets');
+  assert.strictEqual(receivedWolPackets.length, 3, 'Receiver should capture all 3 WoL packets');
+  const expectedMac = Buffer.from('D8CB8AEAB2C5', 'hex');
+  const expectedPacket = Buffer.concat([Buffer.alloc(6, 0xff), ...Array(16).fill(expectedMac)]);
+  assert.strictEqual(expectedPacket.length, 102);
+  for (const pkt of receivedWolPackets) {
+    assert.deepStrictEqual(pkt, expectedPacket, 'Received WoL payload must match 102-byte magic packet');
+  }
+} finally {
+  mockWolReceiver.close();
+}
+
 await assert.rejects(
   () => testClient.sendWakeOnLan('invalid-mac'),
   /Invalid MAC address/,
 );
+
+// Verify isConnected() and sendRaw() guard against in-flight connecting sockets
+const pendingWrites = [];
+testClient['socket'] = {
+  destroyed: false,
+  writable: true,
+  write: (data) => pendingWrites.push(data),
+  removeAllListeners: () => {},
+  end: () => {},
+  destroy: () => {},
+};
+testClient['isConnecting'] = true;
+testClient.state.power = true;
+assert.strictEqual(testClient.isConnected(), false, 'isConnected must be false while TCP socket is still connecting');
+testClient.sendRaw('mute 0');
+assert.strictEqual(pendingWrites.length, 0, 'sendRaw must not buffer commands before TCP connect and id handshake');
+testClient['socket'] = null;
+testClient['isConnecting'] = false;
 testClient.stop();
 
 // Test 10: Mock TCP server handshake, graceful 'bye' on shutdown, and homebridge-trinnov-discovery.json output

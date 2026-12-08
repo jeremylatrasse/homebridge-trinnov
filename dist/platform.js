@@ -186,7 +186,10 @@ class TrinnovAltitudePlatform {
             // Publish ONLY the single unified Receiver accessory
             const receiverIdentifier = `trinnov:receiver:${deviceConfig.host}:${port}`;
             const receiverUuid = this.api.hap.uuid.generate(receiverIdentifier);
-            const receiverAccessory = new this.api.platformAccessory(deviceName, receiverUuid, 34 /* Categories.AUDIO_RECEIVER */ || 31 /* Categories.TELEVISION */);
+            const receiverCategory = 34 /* this.api.hap.Categories?.AUDIO_RECEIVER */ ??
+                31 /* this.api.hap.Categories?.TELEVISION */ ??
+                34;
+            const receiverAccessory = new this.api.platformAccessory(deviceName, receiverUuid, receiverCategory);
             new platformAccessory_1.TrinnovReceiverAccessory(this, receiverAccessory, client, {
                 ...deviceConfig,
                 name: deviceName,

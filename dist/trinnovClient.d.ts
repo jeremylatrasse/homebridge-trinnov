@@ -1,4 +1,5 @@
 import { EventEmitter } from 'node:events';
+import { type NetworkInterfaceInfo } from 'node:os';
 export interface TrinnovClientConfig {
     host: string;
     port?: number;
@@ -40,6 +41,41 @@ export interface ResolvePingPathOptions {
     envPath?: string;
     isExecutable?: (candidatePath: string) => boolean;
 }
+export interface WolTarget {
+    broadcastAddress: string;
+    localAddress?: string;
+    interfaceName?: string;
+}
+export interface SendWakeOnLanOptions {
+    ports?: number[];
+    burstCount?: number;
+    burstIntervalMs?: number;
+    targets?: WolTarget[];
+}
+export interface SendWakeOnLanResult {
+    mac: string;
+    targets: string[];
+    ports: number[];
+    burstCount: number;
+    packetsSent: number;
+    errors: string[];
+}
+/**
+ * Computes the directed IPv4 subnet broadcast address from an interface IP and netmask
+ * (e.g. `172.16.1.24` + `255.255.255.0` -> `172.16.1.255`).
+ */
+export declare function computeIpv4BroadcastAddress(ip: string, netmask: string): string | null;
+/**
+ * Builds an ordered, deduplicated list of Wake-on-LAN broadcast targets across all active
+ * non-internal IPv4 interfaces.
+ *
+ * Sending only to `255.255.255.255` from an unbound `0.0.0.0` socket frequently fails on
+ * macOS (including Sequoia/Tahoe LaunchDaemons) and multi-homed hosts because the kernel
+ * routes limited broadcasts only out the primary default-route interface or blocks them.
+ * Binding to each active IPv4 interface and targeting its directed subnet broadcast
+ * (e.g. `172.16.1.255`) ensures the L2 Ethernet broadcast reaches the Trinnov's LAN segment.
+ */
+export declare function resolveWolTargets(targetHost?: string, interfaces?: NodeJS.Dict<NetworkInterfaceInfo[]>): WolTarget[];
 /**
  * Resolves the `ping` binary across `PATH` and standard macOS/Linux system directories
  * so ICMP checks continue to work when Homebridge runs inside a restricted Child Bridge,
@@ -160,5 +196,6 @@ export declare class TrinnovClient extends EventEmitter {
     setBypass(bypass: boolean): void;
     dbToPercentage(db: number): number;
     percentageToDb(percent: number): number;
-    sendWakeOnLan(macAddress: string): Promise<void>;
+    private sendMagicPacketToTarget;
+    sendWakeOnLan(macAddress: string, options?: SendWakeOnLanOptions): Promise<SendWakeOnLanResult>;
 }
