@@ -1,6 +1,6 @@
 {
   "name": "homebridge-trinnov-altitude",
-  "version": "1.0.28",
+  "version": "1.0.29",
   "description": "Homebridge dynamic platform plugin for Trinnov Altitude32 (and Altitude16) high-end audio processors over Ethernet.",
   "license": "Apache-2.0",
   "repository": {
@@ -13,6 +13,7 @@
   "homepage": "https://github.com/jeremylatrasse/homebridge-trinnov#readme",
   "keywords": [
     "homebridge-plugin",
+    "supports-hap",
     "trinnov",
     "altitude",
     "altitude32",
@@ -22,8 +23,8 @@
     "av-receiver"
   ],
   "engines": {
-    "node": ">=18.0.0",
-    "homebridge": "^1.6.0 || ^2.0.0"
+    "node": "^22.12.0 || ^24.0.0 || ^26.0.0",
+    "homebridge": "^1.8.0 || ^2.0.0"
   },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -44,9 +45,9 @@
   },
   "dependencies": {},
   "devDependencies": {
-    "@types/node": "^20.12.0",
-    "homebridge": "^1.8.0",
-    "typescript": "^5.4.0"
+    "@types/node": "^26.6.11",
+    "homebridge": "^2.5.1",
+    "typescript": "^6.0.3"
   },
   "allowScripts": {
     "homebridge-trinnov-altitude": true,

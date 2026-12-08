@@ -1,4 +1,4 @@
-import { Service, PlatformAccessory, CharacteristicValue } from 'homebridge';
+import type { CharacteristicValue, PlatformAccessory, Service } from 'homebridge';
 import { TrinnovAltitudePlatform } from './platform';
 import { TrinnovClient } from './trinnovClient';
 import { PLUGIN_VERSION } from './settings';

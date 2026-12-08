@@ -1,6 +1,6 @@
 import assert from 'node:assert';
 import * as dgram from 'node:dgram';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import * as net from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -475,6 +475,66 @@ try {
   lifecycleEvents.shutdown();
   await new Promise((resolve) => setTimeout(resolve, 50));
   assert.ok(receivedCommands.includes('bye'), 'Should send graceful bye command on Homebridge shutdown');
+
+  // Test 11: Homebridge 2.5.1 & Node 26 compatibility checks
+  const pkg = JSON.parse(readFileSync('./package.json', 'utf8'));
+  assert.deepStrictEqual(pkg.dependencies, {}, 'dependencies must remain empty for zero-compile/npm-12-safe installs');
+  assert.ok(pkg.keywords.includes('homebridge-plugin'), 'keywords must include homebridge-plugin');
+  assert.ok(pkg.keywords.includes('supports-hap'), 'keywords must include supports-hap for Homebridge v2');
+  assert.ok(pkg.engines.node.includes('^26.0.0'), 'engines.node must declare Node 26 support');
+  assert.ok(pkg.engines.homebridge.includes('^2.0.0'), 'engines.homebridge must declare Homebridge 2.x support');
+
+  // Verify compiled dist/*.js files contain zero runtime require/import of ESM-only homebridge
+  const distFiles = readdirSync(new URL('./dist/', import.meta.url)).filter((f) => f.endsWith('.js'));
+  assert.ok(distFiles.length > 0, 'dist/ must contain compiled JavaScript files');
+  for (const file of distFiles) {
+    const content = readFileSync(new URL(`./dist/${file}`, import.meta.url), 'utf8');
+    assert.strictEqual(
+      /require\(['"]homebridge['"]\)|from\s+['"]homebridge['"]/.test(content),
+      false,
+      `dist/${file} must not import or require homebridge at runtime`,
+    );
+  }
+
+  // Verify Homebridge 2.x ESM dynamic import() finds default initializer function
+  const entryMod = await import('./dist/index.js');
+  assert.strictEqual(typeof entryMod.default, 'function', 'dist/index.js default export must be initializer function');
+  let registeredPlugin = null;
+  entryMod.default({
+    registerPlatform: (pluginId, platformName, ctor) => {
+      registeredPlugin = { pluginId, platformName, ctor };
+    },
+  });
+  assert.strictEqual(registeredPlugin?.pluginId, PLUGIN_NAME);
+  assert.strictEqual(registeredPlugin?.platformName, PLATFORM_NAME);
+  assert.strictEqual(registeredPlugin?.ctor, TrinnovAltitudePlatform);
+
+  // Verify Homebridge 2.5+ isHapEnabled() === false skips publishing cleanly with a warning
+  const hapDisabledWarnings = [];
+  const hapDisabledPublished = [];
+  const hapDisabledPlatform = new TrinnovAltitudePlatform(
+    {
+      info: () => {},
+      warn: (msg) => hapDisabledWarnings.push(msg),
+      error: () => {},
+      debug: () => {},
+    },
+    {
+      platform: 'TrinnovAltitude',
+      devices: [{ name: 'Theater Altitude32', host: '127.0.0.1', port: mockPort }],
+    },
+    {
+      ...mockApi,
+      isHapEnabled: () => false,
+      publishExternalAccessories: (_pluginName, accs) => hapDisabledPublished.push(...accs),
+    },
+  );
+  hapDisabledPlatform.discoverDevices();
+  assert.strictEqual(hapDisabledPublished.length, 0, 'Must not publish HAP accessories when isHapEnabled() is false');
+  assert.ok(
+    hapDisabledWarnings.some((w) => w.includes('HAP is disabled')),
+    'Must log a clear warning when HAP is disabled on the bridge',
+  );
 } finally {
   mockServer.close();
   rmSync(tmpStorage, { recursive: true, force: true });

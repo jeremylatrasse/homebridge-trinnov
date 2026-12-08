@@ -1,4 +1,4 @@
-import { PlatformAccessory } from 'homebridge';
+import type { PlatformAccessory } from 'homebridge';
 import { TrinnovAltitudePlatform } from './platform';
 import { TrinnovClient } from './trinnovClient';
 export interface InputSourceConfig {

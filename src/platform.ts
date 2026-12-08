@@ -1,13 +1,13 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import {
+import type {
   API,
+  Characteristic,
   DynamicPlatformPlugin,
   Logger,
   PlatformAccessory,
   PlatformConfig,
   Service,
-  Characteristic,
 } from 'homebridge';
 
 import {
@@ -197,6 +197,13 @@ export class TrinnovAltitudePlatform implements DynamicPlatformPlugin {
   }
 
   discoverDevices(): void {
+    if (typeof this.api.isHapEnabled === 'function' && !this.api.isHapEnabled()) {
+      this.log.warn(
+        'HAP is disabled on this Homebridge bridge — TrinnovAltitude publishes HAP Receiver and Switch accessories and requires HAP to be enabled.',
+      );
+      return;
+    }
+
     // 1. Remove any legacy bridged accessories from cache so ONLY the Receiver exists in HomeKit
     if (this.accessories.length > 0) {
       this.log.info(`Removing ${this.accessories.length} legacy bridged accessory(ies) so only the Receiver is exposed...`);

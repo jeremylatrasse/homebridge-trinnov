@@ -131,6 +131,10 @@ class TrinnovAltitudePlatform {
         }
     }
     discoverDevices() {
+        if (typeof this.api.isHapEnabled === 'function' && !this.api.isHapEnabled()) {
+            this.log.warn('HAP is disabled on this Homebridge bridge — TrinnovAltitude publishes HAP Receiver and Switch accessories and requires HAP to be enabled.');
+            return;
+        }
         // 1. Remove any legacy bridged accessories from cache so ONLY the Receiver exists in HomeKit
         if (this.accessories.length > 0) {
             this.log.info(`Removing ${this.accessories.length} legacy bridged accessory(ies) so only the Receiver is exposed...`);
@@ -186,8 +190,8 @@ class TrinnovAltitudePlatform {
             // Publish ONLY the single unified Receiver accessory
             const receiverIdentifier = `trinnov:receiver:${deviceConfig.host}:${port}`;
             const receiverUuid = this.api.hap.uuid.generate(receiverIdentifier);
-            const receiverCategory = 34 /* this.api.hap.Categories?.AUDIO_RECEIVER */ ??
-                31 /* this.api.hap.Categories?.TELEVISION */ ??
+            const receiverCategory = this.api.hap.Categories?.AUDIO_RECEIVER ??
+                this.api.hap.Categories?.TELEVISION ??
                 34;
             const receiverAccessory = new this.api.platformAccessory(deviceName, receiverUuid, receiverCategory);
             new platformAccessory_1.TrinnovReceiverAccessory(this, receiverAccessory, client, {
