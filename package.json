@@ -1,6 +1,6 @@
 {
   "name": "homebridge-trinnov-altitude",
-  "version": "1.0.29",
+  "version": "1.0.30",
   "description": "Homebridge dynamic platform plugin for Trinnov Altitude32 (and Altitude16) high-end audio processors over Ethernet.",
   "license": "Apache-2.0",
   "repository": {
@@ -31,6 +31,7 @@
   "files": [
     "dist",
     "config.schema.json",
+    "CHANGELOG.md",
     "LICENSE",
     "README.md"
   ],
