@@ -57,6 +57,7 @@ class TrinnovReceiverAccessory {
     muteSwitchService;
     bypassSwitchService;
     inputServices = new Map();
+    inputNames = new Map();
     presetSwitchServices = new Map();
     constructor(platform, accessory, client, deviceConfig) {
         this.platform = platform;
@@ -148,25 +149,49 @@ class TrinnovReceiverAccessory {
         let inputService = this.accessory.getServiceById(Service.InputSource, subtype);
         if (!inputService) {
             inputService = new Service.InputSource(safeName, subtype);
-            inputService
-                .setCharacteristic(Characteristic.Identifier, id)
-                .setCharacteristic(Characteristic.Name, safeName)
-                .setCharacteristic(Characteristic.ConfiguredName, safeName)
-                .setCharacteristic(Characteristic.IsConfigured, Characteristic.IsConfigured.CONFIGURED)
-                .setCharacteristic(Characteristic.InputSourceType, hapInputType)
-                .setCharacteristic(Characteristic.CurrentVisibilityState, Characteristic.CurrentVisibilityState.SHOWN);
             this.accessory.addService(inputService);
         }
-        else {
-            inputService.displayName = safeName;
-            inputService
-                .setCharacteristic(Characteristic.Identifier, id)
-                .setCharacteristic(Characteristic.Name, safeName)
-                .setCharacteristic(Characteristic.ConfiguredName, safeName)
-                .setCharacteristic(Characteristic.IsConfigured, Characteristic.IsConfigured.CONFIGURED)
-                .setCharacteristic(Characteristic.InputSourceType, hapInputType)
-                .setCharacteristic(Characteristic.CurrentVisibilityState, Characteristic.CurrentVisibilityState.SHOWN);
+        this.inputNames.set(id, safeName);
+        inputService.displayName = safeName;
+        if (!inputService.testCharacteristic(Characteristic.ConfiguredName)) {
+            inputService.addOptionalCharacteristic(Characteristic.ConfiguredName);
         }
+        if (!inputService.testCharacteristic(Characteristic.TargetVisibilityState)) {
+            inputService.addOptionalCharacteristic(Characteristic.TargetVisibilityState);
+        }
+        inputService
+            .setCharacteristic(Characteristic.Identifier, id)
+            .setCharacteristic(Characteristic.Name, safeName)
+            .setCharacteristic(Characteristic.ConfiguredName, safeName)
+            .setCharacteristic(Characteristic.IsConfigured, Characteristic.IsConfigured.CONFIGURED)
+            .setCharacteristic(Characteristic.InputSourceType, hapInputType)
+            .setCharacteristic(Characteristic.InputDeviceType, Characteristic.InputDeviceType.AUDIO_SYSTEM)
+            .setCharacteristic(Characteristic.CurrentVisibilityState, Characteristic.CurrentVisibilityState.SHOWN)
+            .setCharacteristic(Characteristic.TargetVisibilityState, Characteristic.TargetVisibilityState.SHOWN);
+        inputService
+            .getCharacteristic(Characteristic.ConfiguredName)
+            .onGet(() => this.inputNames.get(id) ?? safeName)
+            .onSet((value) => {
+            const next = typeof value === 'string' ? value.trim() : '';
+            if (!next || /^Input Source(\s+\d+)?$/i.test(next)) {
+                // Ignore generic placeholder names sent by Apple Home's pairing wizard
+                const timer = setTimeout(() => {
+                    inputService.updateCharacteristic(Characteristic.ConfiguredName, this.inputNames.get(id) ?? safeName);
+                }, 50);
+                timer.unref();
+                return;
+            }
+            const cleaned = sanitizeHomeKitName(next, safeName);
+            this.inputNames.set(id, cleaned);
+        });
+        inputService
+            .getCharacteristic(Characteristic.TargetVisibilityState)
+            .onGet(() => Characteristic.TargetVisibilityState.SHOWN)
+            .onSet((value) => {
+            inputService.updateCharacteristic(Characteristic.CurrentVisibilityState, value);
+        });
+        inputService.updateCharacteristic(Characteristic.Name, safeName);
+        inputService.updateCharacteristic(Characteristic.ConfiguredName, safeName);
         this.tvService.addLinkedService(inputService);
         this.inputServices.set(id, inputService);
     }

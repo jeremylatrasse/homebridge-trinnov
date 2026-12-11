@@ -56,6 +56,7 @@ export declare class TrinnovReceiverAccessory {
     private muteSwitchService?;
     private bypassSwitchService?;
     private inputServices;
+    private inputNames;
     private presetSwitchServices;
     constructor(platform: TrinnovAltitudePlatform, accessory: PlatformAccessory, client: TrinnovClient, deviceConfig: TrinnovDeviceConfig);
     private setupInputSources;
