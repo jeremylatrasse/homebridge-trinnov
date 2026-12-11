@@ -203,7 +203,10 @@ export class TrinnovReceiverAccessory {
     if (!inputService.testCharacteristic(Characteristic.ConfiguredName)) {
       inputService.addOptionalCharacteristic(Characteristic.ConfiguredName);
     }
-    if (!inputService.testCharacteristic(Characteristic.TargetVisibilityState)) {
+    if (
+      Characteristic.TargetVisibilityState &&
+      !inputService.testCharacteristic(Characteristic.TargetVisibilityState)
+    ) {
       inputService.addOptionalCharacteristic(Characteristic.TargetVisibilityState);
     }
 
@@ -217,17 +220,29 @@ export class TrinnovReceiverAccessory {
       )
       .setCharacteristic(Characteristic.InputSourceType, hapInputType)
       .setCharacteristic(
-        Characteristic.InputDeviceType,
-        Characteristic.InputDeviceType.AUDIO_SYSTEM,
-      )
-      .setCharacteristic(
         Characteristic.CurrentVisibilityState,
         Characteristic.CurrentVisibilityState.SHOWN,
-      )
-      .setCharacteristic(
+      );
+
+    if (Characteristic.InputDeviceType?.AUDIO_SYSTEM !== undefined) {
+      inputService.setCharacteristic(
+        Characteristic.InputDeviceType,
+        Characteristic.InputDeviceType.AUDIO_SYSTEM,
+      );
+    }
+
+    if (Characteristic.TargetVisibilityState?.SHOWN !== undefined) {
+      inputService.setCharacteristic(
         Characteristic.TargetVisibilityState,
         Characteristic.TargetVisibilityState.SHOWN,
       );
+      inputService
+        .getCharacteristic(Characteristic.TargetVisibilityState)
+        .onGet(() => Characteristic.TargetVisibilityState.SHOWN)
+        .onSet((value: CharacteristicValue) => {
+          inputService!.updateCharacteristic(Characteristic.CurrentVisibilityState, value);
+        });
+    }
 
     inputService
       .getCharacteristic(Characteristic.ConfiguredName)
@@ -247,13 +262,6 @@ export class TrinnovReceiverAccessory {
         }
         const cleaned = sanitizeHomeKitName(next, safeName);
         this.inputNames.set(id, cleaned);
-      });
-
-    inputService
-      .getCharacteristic(Characteristic.TargetVisibilityState)
-      .onGet(() => Characteristic.TargetVisibilityState.SHOWN)
-      .onSet((value: CharacteristicValue) => {
-        inputService!.updateCharacteristic(Characteristic.CurrentVisibilityState, value);
       });
 
     inputService.updateCharacteristic(Characteristic.Name, safeName);

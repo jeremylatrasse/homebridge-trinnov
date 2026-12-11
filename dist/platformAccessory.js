@@ -156,7 +156,8 @@ class TrinnovReceiverAccessory {
         if (!inputService.testCharacteristic(Characteristic.ConfiguredName)) {
             inputService.addOptionalCharacteristic(Characteristic.ConfiguredName);
         }
-        if (!inputService.testCharacteristic(Characteristic.TargetVisibilityState)) {
+        if (Characteristic.TargetVisibilityState &&
+            !inputService.testCharacteristic(Characteristic.TargetVisibilityState)) {
             inputService.addOptionalCharacteristic(Characteristic.TargetVisibilityState);
         }
         inputService
@@ -165,9 +166,19 @@ class TrinnovReceiverAccessory {
             .setCharacteristic(Characteristic.ConfiguredName, safeName)
             .setCharacteristic(Characteristic.IsConfigured, Characteristic.IsConfigured.CONFIGURED)
             .setCharacteristic(Characteristic.InputSourceType, hapInputType)
-            .setCharacteristic(Characteristic.InputDeviceType, Characteristic.InputDeviceType.AUDIO_SYSTEM)
-            .setCharacteristic(Characteristic.CurrentVisibilityState, Characteristic.CurrentVisibilityState.SHOWN)
-            .setCharacteristic(Characteristic.TargetVisibilityState, Characteristic.TargetVisibilityState.SHOWN);
+            .setCharacteristic(Characteristic.CurrentVisibilityState, Characteristic.CurrentVisibilityState.SHOWN);
+        if (Characteristic.InputDeviceType?.AUDIO_SYSTEM !== undefined) {
+            inputService.setCharacteristic(Characteristic.InputDeviceType, Characteristic.InputDeviceType.AUDIO_SYSTEM);
+        }
+        if (Characteristic.TargetVisibilityState?.SHOWN !== undefined) {
+            inputService.setCharacteristic(Characteristic.TargetVisibilityState, Characteristic.TargetVisibilityState.SHOWN);
+            inputService
+                .getCharacteristic(Characteristic.TargetVisibilityState)
+                .onGet(() => Characteristic.TargetVisibilityState.SHOWN)
+                .onSet((value) => {
+                inputService.updateCharacteristic(Characteristic.CurrentVisibilityState, value);
+            });
+        }
         inputService
             .getCharacteristic(Characteristic.ConfiguredName)
             .onGet(() => this.inputNames.get(id) ?? safeName)
@@ -183,12 +194,6 @@ class TrinnovReceiverAccessory {
             }
             const cleaned = sanitizeHomeKitName(next, safeName);
             this.inputNames.set(id, cleaned);
-        });
-        inputService
-            .getCharacteristic(Characteristic.TargetVisibilityState)
-            .onGet(() => Characteristic.TargetVisibilityState.SHOWN)
-            .onSet((value) => {
-            inputService.updateCharacteristic(Characteristic.CurrentVisibilityState, value);
         });
         inputService.updateCharacteristic(Characteristic.Name, safeName);
         inputService.updateCharacteristic(Characteristic.ConfiguredName, safeName);
