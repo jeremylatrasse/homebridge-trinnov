@@ -474,66 +474,72 @@ class TrinnovClient extends node_events_1.EventEmitter {
         const startedAt = Date.now();
         this.log.info(`[${this.config.host}] Checking if unit is responding (${mode})...`);
         this.transitionTimer = setInterval(async () => {
-            if (this.isDestroyed) {
-                if (this.transitionTimer) {
-                    clearInterval(this.transitionTimer);
-                    this.transitionTimer = undefined;
-                }
-                return;
-            }
-            const elapsedSec = Math.round((Date.now() - startedAt) / 1000);
-            if (Date.now() - startedAt > maxDurationMs) {
-                if (mode === 'stop') {
-                    this.log.warn(`[${this.config.host}] Timed out after ${elapsedSec}s waiting for unit to enter standby — unit is still responding to ping/telnet. Power off was not executed.`);
-                    if (!this.state.power) {
-                        this.state.power = true;
-                        this.emit('powerChange', true);
-                    }
-                }
-                else {
-                    this.log.warn(`[${this.config.host}] Timed out after ${elapsedSec}s waiting for unit (${mode}).`);
-                }
-                if (this.transitionTimer) {
-                    clearInterval(this.transitionTimer);
-                    this.transitionTimer = undefined;
-                }
-                return;
-            }
-            if (mode === 'start' || mode === 'restart') {
-                if (this.isConnected()) {
-                    this.log.info(`[${this.config.host}] Unit is now responding (${elapsedSec}s elapsed).`);
+            try {
+                if (this.isDestroyed) {
                     if (this.transitionTimer) {
                         clearInterval(this.transitionTimer);
                         this.transitionTimer = undefined;
                     }
                     return;
                 }
-                this.log.debug(`[${this.config.host}] Waiting for unit to respond (${elapsedSec}s elapsed)...`);
-                if (this.reconnectTimer) {
-                    clearTimeout(this.reconnectTimer);
-                    this.reconnectTimer = undefined;
-                }
-                this.connect();
-            }
-            else if (mode === 'stop') {
-                const probe = await this.probeUnitReachability(1500);
-                if (!probe.responding) {
-                    this.log.info(`[${this.config.host}] Altitude is no longer responding (ping: no, telnet: closed, http: closed) — standby confirmed (${elapsedSec}s elapsed).`);
+                const elapsedSec = Math.round((Date.now() - startedAt) / 1000);
+                if (Date.now() - startedAt > maxDurationMs) {
+                    if (mode === 'stop') {
+                        this.log.warn(`[${this.config.host}] Timed out after ${elapsedSec}s waiting for unit to enter standby — unit is still responding to ping/telnet. Power off was not executed.`);
+                        if (!this.state.power) {
+                            this.state.power = true;
+                            this.emit('powerChange', true);
+                        }
+                    }
+                    else {
+                        this.log.warn(`[${this.config.host}] Timed out after ${elapsedSec}s waiting for unit (${mode}).`);
+                    }
                     if (this.transitionTimer) {
                         clearInterval(this.transitionTimer);
                         this.transitionTimer = undefined;
                     }
-                    if (this.socket) {
-                        this.handleSocketClose();
+                    return;
+                }
+                if (mode === 'start' || mode === 'restart') {
+                    if (this.isConnected()) {
+                        this.log.info(`[${this.config.host}] Unit is now responding (${elapsedSec}s elapsed).`);
+                        if (this.transitionTimer) {
+                            clearInterval(this.transitionTimer);
+                            this.transitionTimer = undefined;
+                        }
+                        return;
                     }
-                    else if (this.state.power) {
-                        this.state.power = false;
-                        this.emit('powerChange', false);
+                    this.log.debug(`[${this.config.host}] Waiting for unit to respond (${elapsedSec}s elapsed)...`);
+                    if (this.reconnectTimer) {
+                        clearTimeout(this.reconnectTimer);
+                        this.reconnectTimer = undefined;
+                    }
+                    this.connect();
+                }
+                else if (mode === 'stop') {
+                    const probe = await this.probeUnitReachability(1500);
+                    if (!probe.responding) {
+                        this.log.info(`[${this.config.host}] Altitude is no longer responding (ping: no, telnet: closed, http: closed) — standby confirmed (${elapsedSec}s elapsed).`);
+                        if (this.transitionTimer) {
+                            clearInterval(this.transitionTimer);
+                            this.transitionTimer = undefined;
+                        }
+                        if (this.socket) {
+                            this.handleSocketClose();
+                        }
+                        else if (this.state.power) {
+                            this.state.power = false;
+                            this.emit('powerChange', false);
+                        }
+                    }
+                    else {
+                        this.log.info(`[${this.config.host}] Unit is still responding (ping: ${probe.ping ? 'yes' : 'no'}, telnet: ${probe.telnet ? 'open' : 'closed'}, http: ${probe.http ? 'open' : 'closed'}) (${elapsedSec}s elapsed)...`);
                     }
                 }
-                else {
-                    this.log.info(`[${this.config.host}] Unit is still responding (ping: ${probe.ping ? 'yes' : 'no'}, telnet: ${probe.telnet ? 'open' : 'closed'}, http: ${probe.http ? 'open' : 'closed'}) (${elapsedSec}s elapsed)...`);
-                }
+            }
+            catch (err) {
+                const msg = err instanceof Error ? err.message : String(err);
+                this.log.debug(`[${this.config.host}] Responsiveness polling error: ${msg}`);
             }
         }, intervalMs);
     }
@@ -636,40 +642,46 @@ class TrinnovClient extends node_events_1.EventEmitter {
             clearInterval(this.heartbeatTimer);
         }
         this.heartbeatTimer = setInterval(async () => {
-            if (this.isDestroyed) {
-                return;
-            }
-            // Check reachability across ICMP ping, Telnet (44100), and HTTP (80)
-            const probe = await this.probeUnitReachability(1500);
-            if (probe.responding) {
-                // Processor is powered on and answering network probes
-                if (!this.state.power) {
-                    this.state.power = true;
-                    this.log.info(`[${this.config.host}] Altitude is online (ping: ${probe.ping ? 'yes' : 'no'}, telnet: ${probe.telnet ? 'open' : 'closed'}, http: ${probe.http ? 'open' : 'closed'}) — power active.`);
-                    this.emit('powerChange', true);
+            try {
+                if (this.isDestroyed) {
+                    return;
                 }
-                if (!this.socket || this.socket.destroyed) {
-                    if (!this.isConnecting) {
-                        this.connect();
+                // Check reachability across ICMP ping, Telnet (44100), and HTTP (80)
+                const probe = await this.probeUnitReachability(1500);
+                if (probe.responding) {
+                    // Processor is powered on and answering network probes
+                    if (!this.state.power) {
+                        this.state.power = true;
+                        this.log.info(`[${this.config.host}] Altitude is online (ping: ${probe.ping ? 'yes' : 'no'}, telnet: ${probe.telnet ? 'open' : 'closed'}, http: ${probe.http ? 'open' : 'closed'}) — power active.`);
+                        this.emit('powerChange', true);
+                    }
+                    if (!this.socket || this.socket.destroyed) {
+                        if (!this.isConnecting) {
+                            this.connect();
+                        }
+                    }
+                    else if (!this.isConnecting) {
+                        // Query status & profiles to keep HomeKit state refreshed
+                        this.sendRaw('send_volume');
+                        this.sendRaw('get_current_profile');
+                        this.sendRaw('get_all_label');
                     }
                 }
-                else if (!this.isConnecting) {
-                    // Query status & profiles to keep HomeKit state refreshed
-                    this.sendRaw('send_volume');
-                    this.sendRaw('get_current_profile');
-                    this.sendRaw('get_all_label');
+                else {
+                    // All probes silent — unit is in standby / powered off
+                    if (this.state.power) {
+                        this.state.power = false;
+                        this.log.info(`[${this.config.host}] Altitude is unreachable (ping, telnet, http silent) — in standby.`);
+                        this.emit('powerChange', false);
+                    }
+                    if (this.socket) {
+                        this.disconnect();
+                    }
                 }
             }
-            else {
-                // All probes silent — unit is in standby / powered off
-                if (this.state.power) {
-                    this.state.power = false;
-                    this.log.info(`[${this.config.host}] Altitude is unreachable (ping, telnet, http silent) — in standby.`);
-                    this.emit('powerChange', false);
-                }
-                if (this.socket) {
-                    this.disconnect();
-                }
+            catch (err) {
+                const msg = err instanceof Error ? err.message : String(err);
+                this.log.debug(`[${this.config.host}] Heartbeat polling error: ${msg}`);
             }
         }, this.config.heartbeatInterval * 1000);
     }

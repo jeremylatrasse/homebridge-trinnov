@@ -1,7 +1,5 @@
 # Homebridge Trinnov Altitude Plugin
 
-[![verified-by-homebridge](https://badgen.net/badge/homebridge/verified/purple)](https://github.com/homebridge/homebridge/wiki/Verified-Plugins)
-
 A dynamic platform plugin for [Homebridge](https://homebridge.io) that gives you full native Apple HomeKit integration for the **Trinnov Altitude32** (and Altitude16) audio processor over Ethernet.
 
 ---

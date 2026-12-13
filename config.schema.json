@@ -6,17 +6,15 @@
   "footerDisplay": "For support and documentation, visit https://github.com/jeremylatrasse/homebridge-trinnov",
   "schema": {
     "type": "object",
+    "required": [
+      "name"
+    ],
     "properties": {
       "name": {
         "title": "Platform Name",
         "type": "string",
         "default": "Trinnov Altitude",
         "description": "The name for this platform instance in Homebridge."
-      },
-      "platform": {
-        "title": "Platform Identifier",
-        "type": "string",
-        "default": "TrinnovAltitude"
       },
       "_bridge": {
         "type": "object",

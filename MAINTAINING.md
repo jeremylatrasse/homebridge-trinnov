@@ -59,7 +59,7 @@ Homebridge users often install directly from GitHub (`npm install git+https://gi
 | **RX** | `AUDIOSYNC <0\|1>` | Updates `state.audiosync` and emits `audioSyncChange(Boolean)`. |
 | **RX** | `PROFILE <id>: <name>` / `CURRENT_PROFILE <id>` / `PROFILE <id>` | Updates `state.profiles` catalog or `state.currentProfileId` and emits `profileChange`. |
 | **RX** | `LABEL <id>: <name>` / `CURRENT_PRESET <id>` / `PRESET <id>` | Updates `state.presets` catalog or `state.currentPresetId` and emits `presetChange`. |
-| **TX (Power On)** | UDP Broadcast Magic Packet (Port `9`) | `6x 0xFF` + `16x MAC` broadcast to `255.255.255.255:9`, followed by rapid responsiveness polling (`startResponsivenessPolling('start')`). |
+| **TX (Power On)** | UDP Broadcast Magic Packet (Ports `9`, `7`) | `6x 0xFF` + `16x MAC` broadcast to subnet broadcast addresses and `255.255.255.255` on ports `9` and `7`, followed by rapid responsiveness polling (`startResponsivenessPolling('start')`). |
 | **TX (Power Off)** | `power off SECURED FHZMCH48FE`, `power_off SECURED FHZMCH48FE`, `power_off_SECURED_FHZMCH48FE`, `power_off` | Transmits secured shutdown sequence with `\r\n` line endings and polls until `probeUnitReachability()` confirms all network layers (`ping`, `44100`, `80`) are offline. |
 
 ---
@@ -187,14 +187,14 @@ This repository uses local hooks (`pre-commit`, `post-commit`, `pre-push`, insta
   3. Every subsequent push to `main` publishes automatically with SLSA provenance attestation (allow ~2–3 minutes for npm's CDN to propagate `latest`).
 * **Do not** add a second unconditional `npm version patch` step in CI while local `pre-commit` hooks are active, or every commit will be double-bumped.
 
-### Publishing to npm & `homebridge/verified` Checklist
-1. Inspect what will be included in the npm tarball (`package.json` `files` allowlist includes only `dist`, `config.schema.json`, `LICENSE`, `README.md`, and `package.json`):
+### Publishing to npm & `homebridge/plugins` Checklist
+1. Inspect what will be included in the npm tarball (`package.json` `files` allowlist includes only `dist`, `config.schema.json`, `CHANGELOG.md`, `LICENSE`, `README.md`, and `package.json`):
    ```bash
    npm pack --dry-run
    ```
 2. Run `npm test` and confirm clean `git status`.
 3. Push to `main` to trigger automated OIDC publishing (or publish manually with `npm publish --access public`, which runs `prepublishOnly` $\rightarrow$ `npm run compile`).
-4. Before submitting or updating `github.com/homebridge/verified`:
+4. Before submitting or updating `github.com/homebridge/plugins`:
    * Published publicly on npm with `"homebridge-plugin"` in `package.json` `keywords`.
    * Valid `config.schema.json` at root, `pluginAlias` matching `src/settings.ts`, and zero slider fields.
    * Child Bridge safe when the Trinnov processor is in standby or offline.

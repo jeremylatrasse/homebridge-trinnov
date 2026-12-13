@@ -67,6 +67,12 @@ class TrinnovAltitudePlatform {
         this.api = api;
         this.Service = this.api.hap.Service;
         this.Characteristic = this.api.hap.Characteristic;
+        if (!config || typeof config !== 'object') {
+            this.normalizedConfig = { name: settings_1.PLATFORM_NAME, devices: [] };
+            this.registeredPlatformName = settings_1.PLATFORM_NAME;
+            this.log.warn('Trinnov Altitude Platform is not configured. Skipping initialization.');
+            return;
+        }
         this.normalizedConfig = normalizePlatformConfig(this.config);
         this.registeredPlatformName = this.config.platform
             ? String(this.config.platform).split('.').pop() || settings_1.PLATFORM_NAME
@@ -208,7 +214,9 @@ class TrinnovAltitudePlatform {
                 this.log.error(`[${deviceName}] Failed to publish Receiver accessory: ${error.message}`);
             }
         }
-        this.writeDiscoveryFile();
+        if (this.managedDevices.length > 0) {
+            this.writeDiscoveryFile();
+        }
     }
 }
 exports.TrinnovAltitudePlatform = TrinnovAltitudePlatform;

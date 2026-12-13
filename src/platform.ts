@@ -120,6 +120,14 @@ export class TrinnovAltitudePlatform implements DynamicPlatformPlugin {
   ) {
     this.Service = this.api.hap.Service;
     this.Characteristic = this.api.hap.Characteristic;
+
+    if (!config || typeof config !== 'object') {
+      this.normalizedConfig = { name: PLATFORM_NAME, devices: [] };
+      this.registeredPlatformName = PLATFORM_NAME;
+      this.log.warn('Trinnov Altitude Platform is not configured. Skipping initialization.');
+      return;
+    }
+
     this.normalizedConfig = normalizePlatformConfig(this.config);
     this.registeredPlatformName = this.config.platform
       ? String(this.config.platform).split('.').pop() || PLATFORM_NAME
@@ -304,6 +312,8 @@ export class TrinnovAltitudePlatform implements DynamicPlatformPlugin {
       }
     }
 
-    this.writeDiscoveryFile();
+    if (this.managedDevices.length > 0) {
+      this.writeDiscoveryFile();
+    }
   }
 }
