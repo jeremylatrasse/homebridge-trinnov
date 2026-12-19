@@ -697,6 +697,7 @@ export class TrinnovClient extends EventEmitter {
       this.socket = null;
       try {
         sock.removeAllListeners();
+        sock.on('error', () => {/* ignore late socket errors after disconnect */});
         if (sendBye && !sock.destroyed && !this.isConnecting && sock.writable) {
           sock.end('bye\r\n');
           const forceDestroy = setTimeout(() => {

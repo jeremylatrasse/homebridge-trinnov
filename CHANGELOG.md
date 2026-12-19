@@ -2,6 +2,11 @@
 
 All notable changes to `homebridge-trinnov-altitude` are documented in this file.
 
+## [1.0.36] - 2026-12-19
+
+- **Socket Teardown Hardening:** Added a no-op `'error'` listener after `sock.removeAllListeners()` in `TrinnovClient.disconnect()` so late socket errors during shutdown cannot cause an uncaught exception.
+- **Repository Cleanup:** Removed tracked Xcode cache files (`27.2-27B52/Xcode/`).
+
 ## [1.0.35] - 2026-12-13
 
 - **Homebridge Verified Readiness:** Added an early `config` null/object guard in `TrinnovAltitudePlatform`, avoided writing empty discovery files when all devices are invalid, wrapped `async` `setInterval` callbacks in `try/catch`, removed the premature Verified badge from `README.md`, updated `config.schema.json` and `MAINTAINING.md`, and expanded CI testing to Node `22`, `24`, and `26`.
